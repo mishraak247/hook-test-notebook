@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hook Test Notebook — did the new hook really win?</title>
+<meta name="description" content="Matched-pair hook experiments for Shorts/Reels creators with honest statistics: Wilson intervals, exact sign test, sample-size planner. Local only, EN/HI/MR.">
+<style>
+  :root{color-scheme:light dark;--bg:#0c1945;--card:#ffffff;--ink:#14213d;--gold:#b8860b;--muted:#5a6478}
+  @media (prefers-color-scheme:dark){:root{--card:#16224d;--ink:#f2f0e6;--muted:#b9c0d4}}
+  *{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+  main{max-width:860px;margin:0 auto;padding:24px 16px 48px}
+  .card{background:var(--card);border-radius:16px;padding:20px;margin:16px 0}
+  h1{color:#f2f0e6;margin:8px 0 4px}.tag{color:#e1b75a;margin:0 0 8px}
+  .stamp{display:inline-block;font-weight:800;letter-spacing:.06em;border:3px solid var(--gold);color:var(--gold);
+    border-radius:8px;padding:6px 12px;transform:rotate(-2deg);font-size:1.15rem}
+  textarea{width:100%;min-height:150px;font-family:ui-monospace,monospace;padding:10px;border-radius:10px}
+  button,select{padding:10px 16px;border-radius:10px;border:0;background:var(--gold);color:#fff;font-weight:700;cursor:pointer}
+  select{background:var(--card);color:var(--ink);border:1px solid var(--muted)}
+  .muted{color:var(--muted)}table{border-collapse:collapse}td,th{padding:4px 12px 4px 0;text-align:left}
+  :focus-visible{outline:3px solid #e1b75a;outline-offset:2px}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="t-title">Hook Test Notebook</h1>
+  <p class="tag" id="t-tagline"></p>
+  <label>Language
+    <select id="lang" aria-label="Language">
+      <option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option>
+    </select>
+  </label>
+  <section class="card">
+    <p class="muted" id="t-sample"></p>
+    <p class="muted">CSV: <code>pair,a_viewed,a_total,b_viewed,b_total,a_apv,b_apv</code>
+    (A = old hook, B = new hook; viewed/total from viewed-vs-swiped-away; apv = average % viewed, optional)</p>
+    <textarea id="csv" aria-label="Matched pairs CSV"></textarea>
+    <p><button id="run">Analyse</button> <button id="copy"></button></p>
+    <div aria-live="polite" id="out"></div>
+  </section>
+  <section class="card">
+    <h2>Plan before you post</h2>
+    <p id="plan" class="muted"></p>
+    <p class="muted" id="t-confounded"></p>
+    <p class="muted" id="t-peeking"></p>
+    <p class="muted">Everything runs in your browser. Nothing is uploaded; your numbers stay on this device.</p>
+  </section>
+</main>
+<script type="module">
+import { analyzePairs, parsePairsCsv, sampleSizePerGroup } from "./src/core.mjs";
+import { STRINGS } from "./src/i18n.mjs";
+const $ = id => document.getElementById(id);
+const SAMPLE = `pair,a_viewed,a_total,b_viewed,b_total,a_apv,b_apv
+topic-1,410,1000,520,1000,48,57
+topic-2,380,900,470,950,45,55
+topic-3,520,1100,540,1050,52,54
+topic-4,300,800,430,850,44,56
+topic-5,460,1000,610,1000,50,63
+topic-6,350,750,360,700,47,49`;
+$("csv").value = localStorage.getItem("hook-pairs") || SAMPLE;
+let lang = "en", lastSummary = "";
+function paint() {
+  const s = STRINGS[lang];
+  $("t-title").textContent = s.title; $("t-tagline").textContent = s.tagline;
+  $("t-sample").textContent = s.sample; $("copy").textContent = s.copySummary;
+  $("t-confounded").textContent = s.confounded; $("t-peeking").textContent = s.peeking;
+  document.documentElement.lang = lang === "en" ? "en" : lang;
+  $("plan").textContent =
+    `To detect 50% → 60% viewed-rate (α=0.05, power=0.8) you need about ${sampleSizePerGroup(0.5, 0.6).toLocaleString()} views per version — ` +
+    `and matched pairs, not one lucky video. A 50% → 55% lift needs about ${sampleSizePerGroup(0.5, 0.55).toLocaleString()} per version.`;
+}
+function run() {
+  const s = STRINGS[lang];
+  try {
+    const pairs = parsePairsCsv($("csv").value);
+    localStorage.setItem("hook-pairs", $("csv").value);
+    const r = analyzePairs(pairs);
+    const pct = x => (100 * x).toFixed(1) + "%";
+    const stamp = r.verdict === "PROVEN_ENOUGH" ? s.verdictProven
+      : r.verdict === "LEANING" ? s.verdictLeaning : s.verdictNotProven;
+    lastSummary = `${stamp} — ${r.pairs} ${s.pairs}; ${s.wins} A ${r.winsA} · B ${r.winsB}` +
+      ` (sign-test p=${r.sign.p.toFixed(3)}); viewed-rate A ${pct(r.ci.a.p)} vs B ${pct(r.ci.b.p)},` +
+      ` difference ${pct(r.ci.diff)} [${pct(r.ci.lo)}, ${pct(r.ci.hi)}]. ${s.confounded}`;
+    $("out").innerHTML = `<p><span class="stamp">${stamp}</span></p>
+      <table>
+      <tr><th></th><th>A (old hook)</th><th>B (new hook)</th></tr>
+      <tr><td>Viewed rate</td><td>${pct(r.ci.a.p)} [${pct(r.ci.a.lo)}, ${pct(r.ci.a.hi)}]</td>
+          <td>${pct(r.ci.b.p)} [${pct(r.ci.b.lo)}, ${pct(r.ci.b.hi)}]</td></tr>
+      <tr><td>${s.wins}</td><td>${r.winsA}</td><td>${r.winsB}</td></tr>
+      <tr><td>Median avg % viewed</td><td>${r.medianApvA ?? "—"}</td><td>${r.medianApvB ?? "—"}</td></tr>
+      </table>
+      <p>Difference B−A: <strong>${pct(r.ci.diff)}</strong> (95% interval ${pct(r.ci.lo)} to ${pct(r.ci.hi)}).
+      Sign test over ${r.sign.nonTies} non-tied pairs: p=${r.sign.p.toFixed(3)}.</p>`;
+  } catch (e) { $("out").innerHTML = `<p role="alert">${e.message}</p>`; }
+}
+$("run").addEventListener("click", run);
+$("copy").addEventListener("click", () => navigator.clipboard?.writeText(lastSummary));
+$("lang").addEventListener("change", e => { lang = e.target.value; paint(); run(); });
+paint(); run();
+</script>
+</body>
+</html>
